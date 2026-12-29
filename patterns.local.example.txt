@@ -1,0 +1,2 @@
+# Pola pribadi - tidak ikut di-commit (lihat .gitignore).
+# Format sama dengan patterns.txt: satu regex per baris.

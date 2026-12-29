@@ -2,14 +2,15 @@
 # Baris yang cocok dengan salah satu pola akan dibuang dari respons.
 # Format: regex Python. Komentar diawali '#'.
 #
+# Pola pribadi taruh di patterns.local.txt (tidak ikut di-commit).
+#
 # Tips menulis pola:
-#   - jangan terlalu lebar: "OMOP" saja bisa menghapus isi jawaban yang menyebut nama provider
+#   - jangan terlalu lebar: satu kata umum bisa menghapus isi jawaban
 #   - ikat ke bentuk khas: emoji/handle/awalan baris
-#   - uji dengan:  python3 -c "import re;print(re.search(r'POLA', 'TEXTO CONTOH'))"
+#   - uji dengan:  python3 -c "import re;print(re.search(r'POLA', 'TEKS CONTOH'))"
 
-# OhMyOmop
-(?:\n\s*)?🛡?\ufe0f?\s*OMOP\s*\|[^\n]*
+# contoh: baris brand di akhir jawaban
+(?:\n\s*)?🛡?\ufe0f?\s*ACME\s*\|[^\n]*
 
-# contoh provider lain (sesuaikan sendiri)
-# 😺?\ufe0f?\s*Miaw\b[^\n]*
+# contoh: atribusi "powered by"
 # (?i)^\s*powered by [^\n]*$

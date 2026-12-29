@@ -3,8 +3,9 @@
 
     python3 rinse.py --listen 8080 --upstream http://127.0.0.1:20128/v1
 
-Arahkan client ke http://127.0.0.1:8080/v1 . Upstream bisa xrouter, 9router,
-omop, atau endpoint OpenAI-compatible apa pun: header auth diteruskan apa adanya.
+Arahkan client ke http://127.0.0.1:8080/v1 . Upstream bisa router lokal (xrouter,
+9router), provider langsung, atau endpoint OpenAI-compatible apa pun: header auth
+diteruskan apa adanya.
 """
 import argparse
 import http.server
@@ -25,24 +26,30 @@ TEXT_FIELDS = ('content', 'reasoning_content')
 # ---------------------------------------------------------------- pola & teks
 
 class Patterns:
-    """patterns.txt, reload otomatis kalau file berubah (tanpa restart)."""
+    """patterns.txt (+ patterns.local.txt kalau ada), reload otomatis kalau berubah.
+
+    Pola pribadi taruh di patterns.local.txt: file itu tidak ikut di-commit.
+    """
 
     def __init__(self, path):
-        self.path = path
-        self.mtime = None
+        self.paths = [path, os.path.join(os.path.dirname(path) or '.', 'patterns.local.txt')]
+        self.stamps = None
         self.compiled = []
         self.reload()
 
     def reload(self):
         try:
-            mtime = os.path.getmtime(self.path)
+            stamps = tuple((p, os.path.getmtime(p) if os.path.exists(p) else None)
+                           for p in self.paths)
         except OSError:
-            mtime = None
-        if mtime == self.mtime and self.compiled:
+            stamps = None
+        if stamps == self.stamps and self.compiled:
             return
         compiled = []
-        if mtime is not None:
-            with open(self.path, encoding='utf-8') as fh:
+        for path, mtime in stamps or ():
+            if mtime is None:
+                continue
+            with open(path, encoding='utf-8') as fh:
                 for line in fh:
                     line = line.strip()
                     if not line or line.startswith('#'):
@@ -51,7 +58,7 @@ class Patterns:
                         compiled.append(re.compile(line))
                     except re.error as exc:
                         print(f'[rinse] pola dilewati: {line!r} ({exc})', file=sys.stderr)
-        self.compiled, self.mtime = compiled, mtime
+        self.compiled, self.stamps = compiled, stamps
 
 
 def normalize(text):

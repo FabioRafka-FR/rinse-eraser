@@ -14,7 +14,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rinse  # noqa: E402
 
-WM = '\n\n🛡 OMOP | Key resmi hanya dari @ohmyrouter_ai. Beli dari pihak lain = key tidak sah.'
+WM = '\n\n🛡 ACME | Key resmi hanya dari @acme_ai. Beli dari pihak lain = key tidak sah.'
 
 
 class FakeUpstream(http.server.BaseHTTPRequestHandler):
@@ -66,9 +66,9 @@ def main():
     for label, payload in (('non-stream', {'messages': []}),
                            ('stream', {'messages': [], 'stream': True})):
         out = post(port, payload)
-        ok = 'OMOP' not in out and 'pong' in out and 'lanjut normal' in out
+        ok = 'ACME' not in out and 'pong' in out and 'lanjut normal' in out
         fails += not ok
-        print(f'{"OK " if ok else "FAIL"} {label}: watermark {"hilang" if "OMOP" not in out else "MASIH ADA"}, teks lain utuh')
+        print(f'{"OK " if ok else "FAIL"} {label}: watermark {"hilang" if "ACME" not in out else "MASIH ADA"}, teks lain utuh')
 
     upstream.shutdown()
     proxy.shutdown()

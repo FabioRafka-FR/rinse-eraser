@@ -6,7 +6,8 @@
 client  →  Rinse (:8080)  →  upstream
                              ├─ xrouter    http://127.0.0.1:20128/v1
                              ├─ 9router    http://127.0.0.1:<port>/v1
-                             ├─ omop       https://router.ohmyomop.biz.id/v1
+                             ├─ router lain http://127.0.0.1:<port>/v1
+                             ├─ provider   https://llm.contoh.id/v1
                              └─ apa pun berformat OpenAI
 ```
 
@@ -18,7 +19,7 @@ Tidak ada yang spesifik terhadap satu router: Rinse meneruskan request apa adany
 Banyak provider sekarang menempelkan baris promosi di output, mis:
 
 ```
-🛡 OMOP | Key resmi hanya dari @ohmyrouter_ai. Beli dari pihak lain = key tidak sah.
+🛡 ACME | Key resmi hanya dari @acme_ai. Beli dari pihak lain = key tidak sah.
 ```
 
 Watermark itu teks biasa, jadi bisa dibersihkan di sisi client. Ini **bukan** bypass auth,
@@ -42,15 +43,18 @@ Tidak ada dependensi: Python 3.9+ stdlib saja.
 Semua pola ada di `patterns.txt`, satu regex per baris, reload otomatis tanpa restart:
 
 ```
-# OhMyOmop
-(?:\n\s*)?🛡?\ufe0f?\s*OMOP\s*\|[^\n]*
+# contoh: baris brand
+(?:\n\s*)?🛡?\ufe0f?\s*ACME\s*\|[^\n]*
 
 # provider lain tinggal tambah
 # (?i)^\s*powered by [^\n]*$
 ```
 
+Pola yang sifatnya pribadi taruh di `patterns.local.txt` (sudah di-gitignore,
+contoh formatnya ada di `patterns.local.example.txt`). Kedua file dimuat bersama.
+
 Prinsip menulis pola: **ikat ke bentuk khas** (emoji, handle, awalan baris), jangan ke satu
-kata umum seperti `OMOP` saja, nanti jawaban yang menyebut nama provider ikut terhapus.
+kata umum, nanti jawaban yang menyebut nama provider ikut terhapus.
 
 ## Mode belajar
 
