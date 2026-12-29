@@ -1,5 +1,7 @@
 # Rinse Eraser
 
+[![test](https://github.com/FabioRafka-FR/rinse-eraser/actions/workflows/test.yml/badge.svg)](https://github.com/FabioRafka-FR/rinse-eraser/actions/workflows/test.yml)
+
 **Bilas watermark dari respons LLM.** Satu proxy lokal, berlaku untuk semua router yang bicara format OpenAI.
 
 ```
