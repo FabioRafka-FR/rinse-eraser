@@ -1,8 +1,24 @@
-# Rinse Eraser
+<p align="center">
+  <img src="assets/hero.svg" width="100%" alt="Rinse Eraser - proxy lokal yang membilas watermark dari respons LLM">
+</p>
 
-[![test](https://github.com/FabioRafka-FR/rinse-eraser/actions/workflows/test.yml/badge.svg)](https://github.com/FabioRafka-FR/rinse-eraser/actions/workflows/test.yml)
+<p align="center">
+  <a href="https://github.com/FabioRafka-FR/rinse-eraser/actions/workflows/test.yml"><img src="https://github.com/FabioRafka-FR/rinse-eraser/actions/workflows/test.yml/badge.svg" alt="test"></a>
+  <img src="https://img.shields.io/badge/python-3.9%2B-3776ab?logo=python&logoColor=white" alt="python 3.9+">
+  <img src="https://img.shields.io/badge/license-MIT-4fd1c5" alt="MIT">
+  <img src="https://img.shields.io/badge/dependensi-stdlib%20saja-2f4f4f" alt="stdlib only">
+</p>
 
-**Bilas watermark dari respons LLM.** Satu proxy lokal, berlaku untuk semua router yang bicara format OpenAI.
+<p align="center">
+  <a href="#mulai-cepat">Mulai cepat</a> ·
+  <a href="#pola">Pola</a> ·
+  <a href="#cara-kerja">Cara kerja</a> ·
+  <a href="#batas">Batas</a>
+</p>
+
+**Rinse Eraser** duduk di depan router LLM apa pun yang bicara format OpenAI
+(xrouter, 9router, provider langsung), lalu membuang baris watermark dari jawabannya.
+Satu proses, satu port, tanpa dependensi.
 
 ```
 client  →  Rinse (:8080)  →  upstream
@@ -71,6 +87,26 @@ Setiap baris yang muncul di ≥3 respons dan belum cocok pola akan dicatat ke
 
 ## Cara kerja
 
+```mermaid
+flowchart LR
+    C[client] -- request --> R[Rinse :8080]
+    R -- "teruskan, header auth apa adanya" --> U["upstream<br/>xrouter · 9router · provider"]
+    U -- "respons + watermark" --> R
+    R -- "respons bersih" --> C
+```
+
+```mermaid
+sequenceDiagram
+    participant C as client
+    participant R as Rinse
+    participant U as upstream
+    C->>R: POST /v1/chat/completions
+    R->>U: request (auth apa adanya)
+    U-->>R: chunk SSE
+    R->>R: buffer baris, cocokkan pola
+    R-->>C: chunk bersih
+```
+
 ```
 1. request diteruskan ke upstream, header auth apa adanya
 2. respons dibaca per baris:
@@ -98,6 +134,8 @@ python3 selftest.py
 # OK  non-stream: watermark hilang, teks lain utuh
 # OK  stream:     watermark hilang, teks lain utuh
 ```
+
+CI (GitHub Actions) menjalankan tes ini otomatis tiap push.
 
 ## Opsional: systemd
 
