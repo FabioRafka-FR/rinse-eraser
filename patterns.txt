@@ -1,0 +1,15 @@
+# Rinse Eraser - pola watermark, satu regex per baris.
+# Baris yang cocok dengan salah satu pola akan dibuang dari respons.
+# Format: regex Python. Komentar diawali '#'.
+#
+# Tips menulis pola:
+#   - jangan terlalu lebar: "OMOP" saja bisa menghapus isi jawaban yang menyebut nama provider
+#   - ikat ke bentuk khas: emoji/handle/awalan baris
+#   - uji dengan:  python3 -c "import re;print(re.search(r'POLA', 'TEXTO CONTOH'))"
+
+# OhMyOmop
+(?:\n\s*)?🛡?\ufe0f?\s*OMOP\s*\|[^\n]*
+
+# contoh provider lain (sesuaikan sendiri)
+# 😺?\ufe0f?\s*Miaw\b[^\n]*
+# (?i)^\s*powered by [^\n]*$

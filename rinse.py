@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Rinse Eraser - proxy lokal yang membilas watermark dari respons LLM.
+
+    python3 rinse.py --listen 8080 --upstream http://127.0.0.1:20128/v1
+
+Arahkan client ke http://127.0.0.1:8080/v1 . Upstream bisa xrouter, 9router,
+omop, atau endpoint OpenAI-compatible apa pun: header auth diteruskan apa adanya.
+"""
+import argparse
+import http.server
+import json
+import os
+import re
+import sys
+import threading
+import unicodedata
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_PATTERNS = os.path.join(HERE, 'patterns.txt')
+TEXT_FIELDS = ('content', 'reasoning_content')
+
+
+# ---------------------------------------------------------------- pola & teks
+
+class Patterns:
+    """patterns.txt, reload otomatis kalau file berubah (tanpa restart)."""
+
+    def __init__(self, path):
+        self.path = path
+        self.mtime = None
+        self.compiled = []
+        self.reload()
+
+    def reload(self):
+        try:
+            mtime = os.path.getmtime(self.path)
+        except OSError:
+            mtime = None
+        if mtime == self.mtime and self.compiled:
+            return
+        compiled = []
+        if mtime is not None:
+            with open(self.path, encoding='utf-8') as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith('#'):
+                        continue
+                    try:
+                        compiled.append(re.compile(line))
+                    except re.error as exc:
+                        print(f'[rinse] pola dilewati: {line!r} ({exc})', file=sys.stderr)
+        self.compiled, self.mtime = compiled, mtime
+
+
+def normalize(text):
+    return unicodedata.normalize('NFKC', text)
+
+
+def strip_invisible(text):
+    return ''.join(ch for ch in text if unicodedata.category(ch) != 'Cf')
+
+
+def is_watermark(line, patterns):
+    probe = normalize(line)
+    return any(p.search(probe) for p in patterns)
+
+
+def clean_text(text, patterns):
+    if not isinstance(text, str) or not text:
+        return text
+    kept = [ln for ln in text.split('\n') if not is_watermark(ln, patterns)]
+    return strip_invisible('\n'.join(kept))
+
+
+class LineFilter:
+    """Menahan baris terakhir yang belum utuh, supaya watermark yang terpecah
+    antar chunk streaming tetap dicocokkan dalam keadaan lengkap."""
+
+    def __init__(self, patterns):
+        self.patterns = patterns
+        self.buf = ''
+
+    def feed(self, piece):
+        self.buf += piece
+        lines = self.buf.split('\n')
+        self.buf = lines.pop()
+        out = []
+        for line in lines:
+            if not is_watermark(line, self.patterns):
+                out.append(strip_invisible(line) + '\n')
+        return ''.join(out)
+
+    def flush(self):
+        rest, self.buf = self.buf, ''
+        return clean_text(rest, self.patterns) or ''
+
+
+# ------------------------------------------------------------------- belajar
+
+class Learner:
+    """Kumpulkan baris yang berulang di banyak respons -> kandidat pola baru."""
+
+    def __init__(self, path, threshold=3):
+        self.path = path
+        self.threshold = threshold
+        self.lock = threading.Lock()
+        self.count = {}
+        self.reported = set()
+
+    def end_request(self, lines):
+        with self.lock:
+            for line in lines:
+                line = line.strip()
+                if len(line) < 12:
+                    continue
+                self.count[line] = self.count.get(line, 0) + 1
+                if self.count[line] >= self.threshold and line not in self.reported:
+                    self.reported.add(line)
+                    with open(self.path, 'a', encoding='utf-8') as fh:
+                        fh.write(line + '\n')
+                    print(f'[rinse] kandidat WM: {line[:90]}', file=sys.stderr)
+
+
+# -------------------------------------------------------------------- proxy
+
+def make_handler(upstream, patterns, learner):
+    upstream = upstream.rstrip('/')
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def log_message(self, fmt, *args):
+            if os.environ.get('RINSE_VERBOSE'):
+                super().log_message(fmt, *args)
+
+        def _send_chunk(self, blob):
+            if blob:
+                self.wfile.write(b'%x\r\n' % len(blob) + blob + b'\r\n')
+            else:
+                self.wfile.write(b'0\r\n\r\n')
+            self.wfile.flush()
+
+        def _proxy(self):
+            patterns.reload()
+            length = int(self.headers.get('content-length') or 0)
+            body = self.rfile.read(length) if length else None
+            headers = {k: v for k, v in self.headers.items()
+                       if k.lower() not in ('host', 'content-length', 'connection')}
+            headers['accept-encoding'] = 'identity'  # teks polos supaya bisa dibaca
+            req = urllib.request.Request(upstream + self.path, data=body,
+                                         headers=headers, method=self.command)
+            try:
+                resp = urllib.request.urlopen(req, timeout=600)
+            except urllib.error.HTTPError as exc:
+                resp = exc
+            except Exception as exc:
+                self.send_error(502, f'upstream tidak terjangkau: {exc}')
+                return
+
+            ctype = resp.headers.get('content-type', 'application/json')
+            self.send_response(getattr(resp, 'status', 200) or 200)
+            self.send_header('content-type', ctype)
+            self.send_header('transfer-encoding', 'chunked')
+            self.end_headers()
+
+            seen = set()
+            if 'event-stream' in ctype:
+                filters = {}
+                for raw in resp:
+                    text = raw.decode('utf-8', 'replace')
+                    if not text.startswith('data:'):
+                        self._send_chunk(raw)
+                        continue
+                    data = text[5:].strip()
+                    if data == '[DONE]':
+                        for name, lf in filters.items():
+                            left = lf.flush()
+                            if left:
+                                self._send_chunk(('data: ' + json.dumps(
+                                    {'choices': [{'delta': {name: left}}]},
+                                    ensure_ascii=False) + '\n\n').encode())
+                        self._send_chunk(raw)
+                        continue
+                    try:
+                        obj = json.loads(data)
+                    except ValueError:
+                        self._send_chunk(raw)
+                        continue
+                    for choice in obj.get('choices', []):
+                        delta = choice.get('delta') or {}
+                        for name in TEXT_FIELDS:
+                            if delta.get(name):
+                                seen.update(delta[name].split('\n'))
+                                lf = filters.setdefault(name, LineFilter(patterns.compiled))
+                                delta[name] = lf.feed(delta[name])
+                    self._send_chunk(('data: ' + json.dumps(obj, ensure_ascii=False)
+                                      + '\n\n').encode())
+            else:
+                payload = resp.read()
+                try:
+                    obj = json.loads(payload)
+                    for choice in obj.get('choices', []):
+                        msg = choice.get('message') or {}
+                        for name in TEXT_FIELDS:
+                            if msg.get(name):
+                                seen.update(msg[name].split('\n'))
+                                msg[name] = clean_text(msg[name], patterns.compiled)
+                    payload = json.dumps(obj, ensure_ascii=False).encode()
+                except ValueError:
+                    payload = strip_invisible(payload.decode('utf-8', 'replace')).encode()
+                self._send_chunk(payload)
+
+            self._send_chunk(b'')
+            if learner:
+                learner.end_request(ln for ln in seen if not is_watermark(ln, patterns.compiled))
+
+        do_GET = do_POST = _proxy
+
+    return Handler
+
+
+def make_server(port, upstream, patterns, learner=None):
+    return http.server.ThreadingHTTPServer(
+        ('127.0.0.1', port), make_handler(upstream, patterns, learner))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Rinse Eraser - bilas watermark dari respons LLM')
+    ap.add_argument('--listen', type=int, default=8080, help='port lokal (default 8080)')
+    ap.add_argument('--upstream', required=True, help='base URL upstream, mis. http://127.0.0.1:20128/v1')
+    ap.add_argument('--patterns', default=DEFAULT_PATTERNS, help='file pola (default patterns.txt)')
+    ap.add_argument('--learn', metavar='FILE', help='catat baris berulang sebagai kandidat pola')
+    args = ap.parse_args(argv)
+
+    patterns = Patterns(args.patterns)
+    learner = Learner(args.learn) if args.learn else None
+    server = make_server(args.listen, args.upstream, patterns, learner)
+    print(f'[rinse] http://127.0.0.1:{args.listen}/v1  ->  {args.upstream.rstrip("/")}'
+          f'  ({len(patterns.compiled)} pola)', file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.shutdown()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
