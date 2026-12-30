@@ -70,15 +70,30 @@ def strip_invisible(text):
 
 
 def is_watermark(line, patterns):
-    probe = normalize(line)
+    probe = strip_invisible(normalize(line))  # zero-width bisa disisipkan di tengah 'OMOP'
     return any(p.search(probe) for p in patterns)
+
+
+def clean_line(line, patterns):
+    """Buang watermark dari satu baris; teks lain di baris yang sama dipertahankan."""
+    probe = strip_invisible(normalize(line))
+    if not any(p.search(probe) for p in patterns):
+        return strip_invisible(line)
+    out = strip_invisible(normalize(line))
+    for p in patterns:
+        out = p.sub('', out)
+    return out
 
 
 def clean_text(text, patterns):
     if not isinstance(text, str) or not text:
         return text
-    kept = [ln for ln in text.split('\n') if not is_watermark(ln, patterns)]
-    return strip_invisible('\n'.join(kept))
+    kept = []
+    for ln in text.split('\n'):
+        cl = clean_line(ln, patterns)
+        if cl.strip() or not ln.strip():  # baris WM kosong dibuang, baris asli kosong tetap
+            kept.append(cl)
+    return '\n'.join(kept)
 
 
 class LineFilter:
@@ -95,8 +110,9 @@ class LineFilter:
         self.buf = lines.pop()
         out = []
         for line in lines:
-            if not is_watermark(line, self.patterns):
-                out.append(strip_invisible(line) + '\n')
+            cl = clean_line(line, self.patterns)
+            if cl.strip() or not line.strip():
+                out.append(cl + '\n')
         return ''.join(out)
 
     def flush(self):
@@ -175,6 +191,7 @@ def make_handler(upstream, patterns, learner):
             seen = set()
             if 'event-stream' in ctype:
                 filters = {}
+                arg_filters = {}
                 for raw in resp:
                     text = raw.decode('utf-8', 'replace')
                     if not text.startswith('data:'):
@@ -187,6 +204,13 @@ def make_handler(upstream, patterns, learner):
                             if left:
                                 self._send_chunk(('data: ' + json.dumps(
                                     {'choices': [{'delta': {name: left}}]},
+                                    ensure_ascii=False) + '\n\n').encode())
+                        for idx, lf in arg_filters.items():
+                            left = lf.flush()
+                            if left:
+                                self._send_chunk(('data: ' + json.dumps(
+                                    {'choices': [{'delta': {'tool_calls': [
+                                        {'index': idx, 'function': {'arguments': left}}]}}]},
                                     ensure_ascii=False) + '\n\n').encode())
                         self._send_chunk(raw)
                         continue
@@ -202,6 +226,12 @@ def make_handler(upstream, patterns, learner):
                                 seen.update(delta[name].split('\n'))
                                 lf = filters.setdefault(name, LineFilter(patterns.compiled))
                                 delta[name] = lf.feed(delta[name])
+                        for tc in delta.get('tool_calls') or []:
+                            fn = tc.get('function') or {}
+                            if fn.get('arguments'):
+                                idx = tc.get('index', 0)
+                                lf = arg_filters.setdefault(idx, LineFilter(patterns.compiled))
+                                fn['arguments'] = lf.feed(fn['arguments'])
                     self._send_chunk(('data: ' + json.dumps(obj, ensure_ascii=False)
                                       + '\n\n').encode())
             else:
@@ -214,6 +244,10 @@ def make_handler(upstream, patterns, learner):
                             if msg.get(name):
                                 seen.update(msg[name].split('\n'))
                                 msg[name] = clean_text(msg[name], patterns.compiled)
+                        for tc in msg.get('tool_calls') or []:
+                            fn = tc.get('function') or {}
+                            if fn.get('arguments'):
+                                fn['arguments'] = clean_text(fn['arguments'], patterns.compiled)
                     payload = json.dumps(obj, ensure_ascii=False).encode()
                 except ValueError:
                     payload = strip_invisible(payload.decode('utf-8', 'replace')).encode()
