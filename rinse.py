@@ -69,20 +69,57 @@ def strip_invisible(text):
     return ''.join(ch for ch in text if unicodedata.category(ch) != 'Cf')
 
 
+def probe_map(text):
+    """Probe (NFKC, tanpa Cf) + peta indeks probe -> indeks baris asli.
+
+    Zero-width bisa disisipkan di tengah 'OMOP', jadi pencocokan butuh teks
+    ternormalisasi. Tapi teks asli tidak boleh ikut dinormalisasi: NFKC mengubah
+    karakter yang sah (ﬁ -> fi, ① -> 1) dan membuang Cf memecah emoji ZWJ.
+    shortcut: NFKC per karakter, bukan per string; combining mark lintas karakter
+    tidak dikomposisi.
+    """
+    chars, origin = [], []
+    for i, ch in enumerate(text):
+        if unicodedata.category(ch) == 'Cf':
+            continue
+        for c in unicodedata.normalize('NFKC', ch):
+            chars.append(c)
+            origin.append(i)
+    return ''.join(chars), origin
+
+
+def watermark_spans(line, patterns):
+    """Rentang [start, end) di baris ASLI yang tertutup pola watermark."""
+    probe, origin = probe_map(line)
+    spans = []
+    for p in patterns:
+        for m in p.finditer(probe):
+            if m.end() > m.start():
+                spans.append((origin[m.start()], origin[m.end() - 1] + 1))
+    return spans
+
+
 def is_watermark(line, patterns):
-    probe = strip_invisible(normalize(line))  # zero-width bisa disisipkan di tengah 'OMOP'
-    return any(p.search(probe) for p in patterns)
+    return bool(watermark_spans(line, patterns))
 
 
 def clean_line(line, patterns):
-    """Buang watermark dari satu baris; teks lain di baris yang sama dipertahankan."""
-    probe = strip_invisible(normalize(line))
-    if not any(p.search(probe) for p in patterns):
-        return strip_invisible(line)
-    out = strip_invisible(normalize(line))
-    for p in patterns:
-        out = p.sub('', out)
-    return out
+    """Buang watermark dari satu baris; teks lain di baris yang sama dipertahankan apa adanya."""
+    spans = sorted(watermark_spans(line, patterns))
+    if not spans:
+        return line
+    merged = [list(spans[0])]
+    for start, end in spans[1:]:
+        if start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    out, last = [], 0
+    for start, end in merged:
+        out.append(line[last:start])
+        last = end
+    out.append(line[last:])
+    return ''.join(out)
 
 
 def clean_text(text, patterns):
@@ -142,7 +179,9 @@ class Learner:
                 if self.count[line] >= self.threshold and line not in self.reported:
                     self.reported.add(line)
                     with open(self.path, 'a', encoding='utf-8') as fh:
-                        fh.write(line + '\n')
+                        # kandidat langsung jadi pola: escape, kalau tidak '(' atau '*' di
+                        # baris asli jadi regex rusak / backtracking ganas.
+                        fh.write(re.escape(line) + '\n')
                     print(f'[rinse] kandidat WM: {line[:90]}', file=sys.stderr)
 
 

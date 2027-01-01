@@ -75,6 +75,13 @@ def main():
     check('tool arguments', rinse.clean_text('{"cmd":"x"}\n🛡 OMOP | Key', [pat]),
           has=('cmd',), has_not=('OMOP',))
 
+    # teks sah tidak boleh ikut dinormalisasi/di-strip saat tidak ada watermark
+    sah = 'ﬁle ① 𝔘nicode 👨\u200d👩\u200d👧 e\u0301'
+    check('teks sah utuh', rinse.clean_text(sah, [pat]),
+          has=('ﬁle', '①', '𝔘nicode', '\u200d', 'e\u0301'))
+    check('teks sah utuh + WM dibuang', rinse.clean_text(sah + '\n🛡 OMOP | Key', [pat]),
+          has=('ﬁle', '①', '\u200d'), has_not=('OMOP',))
+
     lf = rinse.LineFilter([pat])
     out = ''.join(lf.feed(p) for p in ['pong', wm[:5], wm[5:20], wm[20:] + '\nlanjut'])
     out += lf.flush()
