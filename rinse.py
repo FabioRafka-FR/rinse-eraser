@@ -20,7 +20,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PATTERNS = os.path.join(HERE, 'patterns.txt')
-TEXT_FIELDS = ('content', 'reasoning_content')
+TEXT_FIELDS = ('content', 'reasoning_content', 'text')
 
 
 # ---------------------------------------------------------------- pola & teks
@@ -135,6 +135,33 @@ def clean_text(text, patterns):
         if cl.strip() or not ln.strip():  # baris WM kosong dibuang, baris asli kosong tetap
             kept.append(cl)
     return '\n'.join(kept)
+
+
+def text_slots(obj):
+    """(kunci, indeks, teks) untuk tiap field teks: string, atau part list multimodal.
+
+    indeks None = field string biasa; angka = posisi di list `content`/`reasoning_content`.
+    """
+    for name in TEXT_FIELDS:
+        val = obj.get(name)
+        if isinstance(val, str) and val:
+            yield name, None, val
+        elif isinstance(val, list):
+            for i, part in enumerate(val):
+                if isinstance(part, dict) and isinstance(part.get('text'), str) and part['text']:
+                    yield name, i, part['text']
+                elif isinstance(part, str) and part:
+                    yield name, i, part
+
+
+def set_slot(obj, name, idx, value):
+    """Tulis balik hasil pembersihan ke posisi yang sama dengan text_slots()."""
+    if idx is None:
+        obj[name] = value
+    elif isinstance(obj[name][idx], dict):
+        obj[name][idx]['text'] = value
+    else:
+        obj[name][idx] = value
 
 
 class LineFilter:
@@ -279,11 +306,14 @@ def make_handler(upstream, patterns, learner):
                         continue
                     for choice in obj.get('choices', []):
                         delta = choice.get('delta') or {}
-                        for name in TEXT_FIELDS:
-                            if delta.get(name):
-                                seen.update(delta[name].split('\n'))
+                        for name, idx, text in text_slots(delta):
+                            seen.update(text.split('\n'))
+                            if idx is None:
                                 lf = filters.setdefault(name, LineFilter(patterns.compiled))
-                                delta[name] = lf.feed(delta[name])
+                                delta[name] = lf.feed(text)
+                            else:
+                                # part list: jangan di-buffer, tipe part bisa berubah di tengah stream
+                                set_slot(delta, name, idx, clean_text(text, patterns.compiled))
                         for tc in delta.get('tool_calls') or []:
                             fn = tc.get('function') or {}
                             if fn.get('arguments'):
@@ -298,10 +328,12 @@ def make_handler(upstream, patterns, learner):
                     obj = json.loads(payload)
                     for choice in obj.get('choices', []):
                         msg = choice.get('message') or {}
-                        for name in TEXT_FIELDS:
-                            if msg.get(name):
-                                seen.update(msg[name].split('\n'))
-                                msg[name] = clean_text(msg[name], patterns.compiled)
+                        for name, idx, text in text_slots(msg):
+                            seen.update(text.split('\n'))
+                            set_slot(msg, name, idx, clean_text(text, patterns.compiled))
+                        if isinstance(choice.get('text'), str) and choice['text']:
+                            seen.update(choice['text'].split('\n'))
+                            choice['text'] = clean_text(choice['text'], patterns.compiled)
                         for tc in msg.get('tool_calls') or []:
                             fn = tc.get('function') or {}
                             if fn.get('arguments'):
