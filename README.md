@@ -59,6 +59,8 @@ Kalau pola itu cuma buat kamu, taruh di `patterns.local.txt`. File itu di-gitign
 
 Waktu nulis pola, ikat ke bentuk khas barisnya (emoji, handle, awalan baris). Kalau cuma satu kata umum, jawaban yang kebetulan menyebut nama provider ikut kena hapus.
 
+Pola yang backtracking-nya ganas (mis. `(a+)+$`) diukur saat dimuat dan dilewati dengan peringatan, bukan dipasang. Ini menjaga kasus umum, bukan jaminan untuk semua pola.
+
 ## Mode belajar
 
 Kalau ada provider baru dengan watermark yang belum kamu kenal:
@@ -91,14 +93,14 @@ sequenceDiagram
     R-->>C: chunk bersih
 ```
 
-Request diteruskan ke upstream. Responsnya dibaca per baris, dari `content` dan `reasoning_content` (non-stream: `message`, stream: `delta`). Tiap baris dicocokkan ke pola dalam bentuk NFKC, dan baris yang cocok dibuang. Karakter zero-width serta kategori Cf juga dibuang dari teks yang lolos.
+Request diteruskan ke upstream. Responsnya dibaca per baris, dari `content`, `reasoning_content`, `reasoning`, `refusal`, dan `text` (non-stream: `message` + `choices[].text`, stream: `delta`), termasuk `content` berbentuk list part multimodal dan `tool_calls.arguments`. Tiap baris dicocokkan ke pola dalam bentuk NFKC (zero-width tidak menghalangi), tapi yang dibuang cuma rentang yang cocok — teks sah di baris yang sama tidak ikut dinormalisasi.
 
-Untuk streaming, baris terakhir yang belum utuh ditahan sampai newline berikutnya datang. Kalau watermark-nya terpecah jadi beberapa chunk, dia tetap ketemu dalam keadaan lengkap.
+Untuk streaming, baris terakhir yang belum utuh ditahan sampai newline berikutnya datang, supaya watermark yang terpecah antar chunk tetap ketemu dalam keadaan lengkap. Supaya baris panjang tidak menggantung, awalan tetap dilepas setelah ditahan 256 karakter, dan potongan tidak pernah diambil di tengah kandidat watermark.
 
 ## Batas
 
 - Yang dibersihkan cuma watermark berbentuk teks baris. Watermark semantik (pilihan kata, akrostik, pola kalimat) tidak bisa dihapus regex.
-- `tool_calls.arguments` belum difilter. Jarang kejadian, tapi bisa ditambah.
+- Pola regex ditulis tangan, jadi pola yang backtracking-nya eksponensial bisa menggantung proxy. Setiap pola diukur saat dimuat ke input adversarial dan dilewati kalau lewat 50 ms, tapi ini penjaga kasus umum, **bukan jaminan**: pola yang tumbuh pelan (mis. `(a|aa)+`) bisa lolos di ukuran probe lalu lambat di baris panjang.
 - Upstream yang mengompres respons (gzip/br) sudah dimintai `identity`.
 - Kalau akun kena batas gara-gara dipakai dari banyak jaringan, itu urusan lain (limit IP / multi-user), bukan sesuatu yang Rinse selesaikan.
 
