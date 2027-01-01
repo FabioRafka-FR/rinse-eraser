@@ -140,6 +140,19 @@ def main():
     dump = json.dumps(multi, ensure_ascii=False)
     check('multimodal list part', dump, has=('pong', 'image_url', 'y.png'), has_not=('OMOP',))
 
+    # --- unit: field reasoning/refusal + penjaga pola ganas (ReDoS) ---
+    extra = {'reasoning': 'pong\n🛡 OMOP | Key', 'refusal': 'no\n🛡 OMOP | Key'}
+    for name, idx, text in rinse.text_slots(extra):
+        rinse.set_slot(extra, name, idx, rinse.clean_text(text, [pat]))
+    check('reasoning + refusal', json.dumps(extra), has=('pong', 'no'), has_not=('OMOP',))
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, 'patterns.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('(a+)+$\n🛡 OMOP \\| Key\n')
+        guarded = rinse.Patterns(os.path.join(td, 'patterns.txt'))
+        check('pola ganas dibuang', f'{len(guarded.compiled)} pola', has=('1 pola',))
+
     # --- end-to-end lewat proxy ---
     upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeUpstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()

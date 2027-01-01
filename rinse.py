@@ -14,13 +14,32 @@ import os
 import re
 import sys
 import threading
+import time
 import unicodedata
 import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PATTERNS = os.path.join(HERE, 'patterns.txt')
-TEXT_FIELDS = ('content', 'reasoning_content', 'text')
+TEXT_FIELDS = ('content', 'reasoning_content', 'reasoning', 'text', 'refusal')
+
+# Pola dari berkas kita sendiri tetap bisa ganas (backtracking eksponensial):
+# satu pola berlebih = proxy menggantung diam-diam. Diukur, bukan ditebak.
+REDOS_PROBES = ('a' * 20 + 'b', 'ab' * 10 + 'c', 'x' * 18 + '!')
+REDOS_BUDGET = 0.05
+
+
+def too_slow(rx):
+    """True kalau pola menghabiskan lebih dari REDOS_BUDGET detik di input adversarial."""
+    start = time.perf_counter()
+    for probe in REDOS_PROBES:
+        try:
+            rx.search(probe)
+        except Exception:
+            return False
+        if time.perf_counter() - start > REDOS_BUDGET:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- pola & teks
@@ -59,9 +78,15 @@ class Patterns:
                     if not line or line.startswith('#'):
                         continue
                     try:
-                        compiled.append(re.compile(line))
+                        rx = re.compile(line)
                     except re.error as exc:
                         print(f'[rinse] pola dilewati: {line!r} ({exc})', file=sys.stderr)
+                        continue
+                    if too_slow(rx):
+                        print(f'[rinse] pola dilewati (lambat/backtracking ganas): {line!r}',
+                              file=sys.stderr)
+                        continue
+                    compiled.append(rx)
         self.compiled, self.stamps = compiled, stamps
 
 
