@@ -32,7 +32,11 @@ class Patterns:
     """
 
     def __init__(self, path):
-        self.paths = [path, os.path.join(os.path.dirname(path) or '.', 'patterns.local.txt')]
+        base = os.path.dirname(path) or '.'
+        pack_dir = os.path.join(base, 'patterns.d')
+        packs = sorted(os.path.join(pack_dir, n) for n in os.listdir(pack_dir)
+                       if n.endswith('.txt')) if os.path.isdir(pack_dir) else []
+        self.paths = [path, os.path.join(base, 'patterns.local.txt')] + packs
         self.stamps = None
         self.compiled = []
         self.reload()

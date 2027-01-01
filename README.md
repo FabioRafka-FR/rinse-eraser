@@ -141,3 +141,10 @@ sudo systemctl daemon-reload && sudo systemctl enable --now rinse
 ## Lisensi
 
 MIT. Lihat [LICENSE](LICENSE).
+
+## Paket pola (patterns.d/)
+
+Selain `patterns.txt` dan `patterns.local.txt`, semua `patterns.d/*.txt` ikut dimuat
+urut nama. Taruh paket per-kategori di situ (mis. `attribution.txt`) supaya
+menambah pola tidak perlu menyentuh file utama. Formatnya sama: satu regex per
+baris, komentar diawali `#`.
