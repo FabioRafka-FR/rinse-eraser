@@ -139,7 +139,14 @@ def clean_text(text, patterns):
 
 class LineFilter:
     """Menahan baris terakhir yang belum utuh, supaya watermark yang terpecah
-    antar chunk streaming tetap dicocokkan dalam keadaan lengkap."""
+    antar chunk streaming tetap dicocokkan dalam keadaan lengkap.
+
+    Baris yang sangat panjang tanpa newline tidak boleh ditahan seluruhnya:
+    awalan dilepas setelah TAIL karakter, dan potongan tidak pernah diambil di
+    tengah kandidat watermark (match yang mau terpotong menahan cut-nya).
+    """
+
+    TAIL = 256
 
     def __init__(self, patterns):
         self.patterns = patterns
@@ -154,6 +161,14 @@ class LineFilter:
             cl = clean_line(line, self.patterns)
             if cl.strip() or not line.strip():
                 out.append(cl + '\n')
+        cut = len(self.buf) - self.TAIL
+        if cut > 0:
+            for start, _end in watermark_spans(self.buf, self.patterns):
+                if start < cut:
+                    cut = start
+            if cut > 0:
+                out.append(clean_line(self.buf[:cut], self.patterns))
+                self.buf = self.buf[cut:]
         return ''.join(out)
 
     def flush(self):

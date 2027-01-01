@@ -87,6 +87,20 @@ def main():
     out += lf.flush()
     check('streaming terpecah', out, has=('pong', 'lanjut'), has_not=('OMOP',))
 
+    # baris panjang tanpa newline tidak boleh ditahan sampai selesai
+    lf = rinse.LineFilter([pat])
+    out = ''.join(lf.feed('x' * 200) for _ in range(10))
+    check('streaming baris panjang', out + lf.flush(), has=('x' * 2000,))
+    ok = len(out) > 1500
+    fails += not ok
+    print(f'{"OK " if ok else "FAIL"} dirilis sebelum newline: {len(out)} dari 2000')
+
+    # watermark yang belum utuh tidak boleh ikut terlepas
+    lf = rinse.LineFilter([pat])
+    out = ''.join(lf.feed('a' * 400 + wm))
+    out += lf.flush()
+    check('watermark terpecah saat flush paksa', out, has=('a' * 400,), has_not=('OMOP',))
+
     # --- unit: paket pola umum di patterns.d/ ---
     pack_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'patterns.d')
     pack = []
